@@ -1,0 +1,115 @@
+# Builds FFmpeg_Recorder.jar against SWTImageJ (from source, branch develop). A tag v<version> (the version of pom.xml)
+# publishes a GitHub Release with the jar: git tag v0.1.0 && git push origin v0.1.0
+
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SWTIMAGEJ_REF: develop
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: swtimagej-ffmpeg
+
+      - name: Checkout SWTImageJ
+        uses: actions/checkout@v4
+        with:
+          repository: eclipse-swtimagej/SWTImageJ
+          ref: ${{ env.SWTIMAGEJ_REF }}
+          path: SWTImageJ
+
+      - name: Java 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Cache the Maven and p2 downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: m2-${{ runner.os }}-${{ hashFiles('SWTImageJ/**/pom.xml', 'SWTImageJ/**/*.target', 'swtimagej-ffmpeg/pom.xml') }}
+          restore-keys: m2-${{ runner.os }}-
+
+      - name: Build SWTImageJ
+        working-directory: SWTImageJ
+        run: mvn --batch-mode --no-transfer-progress verify -DskipTests
+
+      - name: The SWTImageJ jar for compiling
+        working-directory: swtimagej-ffmpeg
+        run: |
+          mkdir -p lib
+          JAR=$(ls ../SWTImageJ/org.eclipse.swt.imagej/target/org.eclipse.swt.imagej-*.jar | grep -v sources | head -1)
+          echo "SWTImageJ: $JAR"
+          cp "$JAR" lib/org.eclipse.swt.imagej.jar
+
+      - name: Build the plugin
+        working-directory: swtimagej-ffmpeg
+        run: mvn --batch-mode --no-transfer-progress package -DskipTests
+
+      - name: Check the jar
+        working-directory: swtimagej-ffmpeg
+        run: |
+          unzip -Z1 target/FFmpeg_Recorder.jar | grep -E "plugins.config|META-INF/LICENSE"
+          if unzip -Z1 target/FFmpeg_Recorder.jar | grep -E "\.class$" | grep -v "^ijffmpeg/"; then
+            echo "::error::Classes of others in the jar"; exit 1
+          fi
+
+      - name: The jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: swtimagej-ffmpeg
+          path: swtimagej-ffmpeg/target/FFmpeg_Recorder.jar
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: The tag matches the version of pom.xml
+        run: |
+          VERSION=$(sed -n 's|^\t<version>\(.*\)</version>|\1|p' pom.xml | head -1)
+          echo "pom.xml: $VERSION, tag: $GITHUB_REF_NAME"
+          if [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag $GITHUB_REF_NAME is not v$VERSION (the version of pom.xml, also in the manifest of the jar)"
+            exit 1
+          fi
+
+      - name: The files of the build
+        uses: actions/download-artifact@v4
+        with:
+          name: swtimagej-ffmpeg
+          path: dist
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<'NOTES'          Records cameras with an installed FFmpeg and opens videos (mp4, mov, mkv, avi, webm, ...) as virtual stacks.
+
+          **Installation:** copy `FFmpeg_Recorder.jar` into the `plugins` folder of SWTImageJ and restart it. FFmpeg has to be
+          installed: macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux: the package manager.
+
+          Then: **Plugins > FFmpeg > Camera Recorder...** and **Open Video...**
+
+          License: EPL-2.0. FFmpeg isn't included, it has its own license.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/FFmpeg_Recorder.jar --repo "$GITHUB_REPOSITORY" \
+            --title "FFmpeg Recorder $GITHUB_REF_NAME" --notes-file notes.md --verify-tag --latest

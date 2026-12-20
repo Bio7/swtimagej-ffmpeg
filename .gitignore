@@ -1,0 +1,6 @@
+target/
+/lib/*.jar
+.classpath
+.project
+.settings/
+.DS_Store
