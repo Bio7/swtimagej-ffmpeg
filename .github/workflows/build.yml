@@ -102,7 +102,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > notes.md <<'NOTES'          Records cameras with an installed FFmpeg and opens videos (mp4, mov, mkv, avi, webm, ...) as virtual stacks.
+          cat > notes.md <<'NOTES'
+          Records cameras with an installed FFmpeg and opens videos (mp4, mov, mkv, avi, webm, ...) as virtual stacks.
 
           **Installation:** copy `FFmpeg_Recorder.jar` into the `plugins` folder of SWTImageJ and restart it. FFmpeg has to be
           installed: macOS `brew install ffmpeg`, Windows `winget install ffmpeg`, Linux: the package manager.
