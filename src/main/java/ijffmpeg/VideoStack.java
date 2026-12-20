@@ -8,6 +8,8 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +17,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -25,18 +30,61 @@ import ij.process.ColorProcessor;
 import ij.process.ImageProcessor;
 
 /**
- * A video (any format of FFmpeg) as virtual stack: only the frame shown is decoded, a few are kept. The times of all
+ * A video (any format of FFmpeg) as virtual stack: only the frames shown are decoded, a few are kept. The times of all
  * frames are read at first without decoding, so videos with a changing frame rate (phones, webcams) are right, too.
- * FFmpeg decodes from the key frame before: in a compressed video a frame can take a moment.
+ * One ffmpeg keeps running and delivers the next frames (playback). A jump starts it again at the new frame, it decodes
+ * from the key frame before: in a compressed video that takes a moment. Backwards a block of frames is read at once.
  */
 public class VideoStack extends VirtualStack {
 
-	private static final int CACHE = 8;
+	/* Up to this number of frames a step forward is faster with the running ffmpeg than with a new one */
+	private static final int SKIP = 16;
+	/* A running ffmpeg that isn't used is ended: it needs memory and keeps the file open */
+	private static final int IDLE_SECONDS = 10;
+	private static final ScheduledExecutorService IDLE = Executors.newSingleThreadScheduledExecutor(r -> {
+		Thread t = new Thread(r, "FFmpeg idle");
+		t.setDaemon(true);
+		return t;
+	});
 
 	private record Frame(int width, int height, int[] pixels) {
 	}
 
+	/* A running ffmpeg: its next frame */
+	private final class Reader {
+		private final Process process;
+		private final InputStream in;
+		private int next;
+		private long used;
+
+		Reader(int n) throws IOException {
+			process = from(n, false, "-f", "rawvideo", "-pix_fmt", "bgra", "-");
+			in = process.getInputStream();
+			next = n;
+		}
+
+		/* Reads the next frame into the buffer */
+		void read() throws IOException {
+			if (in.readNBytes(buffer, 0, buffer.length) < buffer.length) {
+				throw new EOFException("ffmpeg returned no image");
+			}
+			next++;
+			used = System.nanoTime();
+		}
+
+		void close() {
+			process.destroy();
+			try {
+				in.close();
+			} catch (IOException e) {
+				/* ended */
+			}
+		}
+	}
+
 	private final String ffmpeg, path;
+	/* FFmpeg 5.1 and newer: another name of an option */
+	private final boolean modern;
 	private final int width, height;
 	/* The times of the frames in seconds, ascending */
 	private final double[] times;
@@ -46,14 +94,18 @@ public class VideoStack extends VirtualStack {
 	private final double start;
 	/* AVI with B-frames: the packets have no times, the frames are counted from the start */
 	private boolean counted;
-	private final Map<Integer, int[]> cache = new LinkedHashMap<>(CACHE, 0.75f, true) {
+	private final int cacheSize;
+	private final Map<Integer, int[]> cache = new LinkedHashMap<>(16, 0.75f, true) {
 		private static final long serialVersionUID = 1L;
 
 		@Override
 		protected boolean removeEldestEntry(Map.Entry<Integer, int[]> eldest) {
-			return size() > CACHE;
+			return size() > cacheSize;
 		}
 	};
+	private final byte[] buffer;
+	private Reader reader;
+	private int last;
 
 	/** The video as image with frames, the frame rate is in the calibration. */
 	public static ImagePlus open(String ffmpeg, String path) throws IOException, InterruptedException {
@@ -75,6 +127,8 @@ public class VideoStack extends VirtualStack {
 		super();
 		this.ffmpeg = ffmpeg;
 		this.path = path;
+		Matcher version = Pattern.compile("ffmpeg version n?(\\d+)\\.(\\d+)").matcher(Ffmpeg.run(ffmpeg, "-version"));
+		modern = !version.find() || Integer.parseInt(version.group(1)) * 100 + Integer.parseInt(version.group(2)) >= 501;
 		/* "Stream #0:0...: Video: hevc ..., 3840x2160 ..., 30 fps, ..." */
 		String info = Ffmpeg.run(ffmpeg, "-i", path);
 		Matcher m = Pattern.compile("Stream #\\S+.*?Video: .*").matcher(info);
@@ -90,10 +144,14 @@ public class VideoStack extends VirtualStack {
 		double span = times[times.length - 1] - times[0];
 		fps = times.length > 1 && span > 0 ? (times.length - 1) / span : nominal;
 		/* The size of a decoded frame: a video of a phone can be rotated */
-		Frame first = decode(1);
+		Frame first = first();
 		width = first.width();
 		height = first.height();
+		buffer = new byte[Math.multiplyExact(Math.multiplyExact(width, height), 4)];
+		/* 8 - 64 frames, if possible not more than a tenth of the memory */
+		cacheSize = (int) Math.max(8, Math.min(64, Runtime.getRuntime().maxMemory() / 10 / buffer.length));
 		cache.put(1, first.pixels());
+		last = 1;
 	}
 
 	/* ffmpeg prints 23.976..., 29.97... rounded */
@@ -150,23 +208,42 @@ public class VideoStack extends VirtualStack {
 		return p;
 	}
 
-	/* Frame n (1 - size): ffmpeg seeks to the time between the frame before and this one and returns the next frame.
+	/* The frames from frame n (1 - size) on: ffmpeg seeks to the time between the frame before and this one.
 	   MPEG streams: it starts 10 s earlier and the frame is selected by its time; without times it is counted. */
-	private Frame decode(int n) throws IOException, InterruptedException {
+	private Process from(int n, boolean single, String... output) throws IOException {
 		double t = n == 1 ? 0 : Math.max(0, (times[n - 2] + times[n - 1]) / 2);
 		List<String> args = new ArrayList<>();
+		String filter = null;
 		if (counted) {
-			args.addAll(List.of("-i", path, "-vf", "select=gte(n\\," + (n - 1) + ")", "-fps_mode", "passthrough"));
+			filter = "select=gte(n\\," + (n - 1) + ")";
 		} else if (stream) {
 			if (t > 10) {
 				args.addAll(List.of("-ss", time(t - 10)));
 			}
-			args.addAll(List.of("-copyts", "-i", path, "-vf", "select=gte(t\\," + time(n == 1 ? start - 1 : start + t) + ")", "-fps_mode", "passthrough"));
+			args.add("-copyts");
+			filter = "select=gte(t\\," + time(n == 1 ? start - 1 : start + t) + ")";
 		} else {
-			args.addAll(List.of("-ss", time(t), "-i", path));
+			args.addAll(List.of("-ss", time(t)));
 		}
-		args.addAll(List.of("-map", "0:v:0", "-frames:v", "1", "-f", "image2pipe", "-c:v", "ppm", "-pix_fmt", "rgb24", "-"));
-		Process p = start(args.toArray(String[]::new));
+		args.addAll(List.of("-i", path, "-map", "0:v:0"));
+		if (single) {
+			args.addAll(List.of("-frames:v", "1"));
+		} else {
+			/* The same size for all frames, also if it changes in the video */
+			String scale = "scale=" + width + ":" + height;
+			filter = filter == null ? scale : filter + "," + scale;
+		}
+		if (filter != null) {
+			args.addAll(List.of("-vf", filter));
+		}
+		/* No frame is repeated or left out for a constant frame rate */
+		args.addAll(modern ? List.of("-fps_mode", "passthrough") : List.of("-vsync", "passthrough"));
+		args.addAll(Arrays.asList(output));
+		return start(args.toArray(String[]::new));
+	}
+
+	private Frame first() throws IOException {
+		Process p = from(1, true, "-f", "image2pipe", "-c:v", "ppm", "-pix_fmt", "rgb24", "-");
 		try (InputStream in = new BufferedInputStream(p.getInputStream(), 1 << 16)) {
 			/* PPM: "P6 width height 255" and the bytes r, g, b */
 			if (in.read() != 'P' || in.read() != '6') {
@@ -190,6 +267,58 @@ public class VideoStack extends VirtualStack {
 
 	private static String time(double seconds) {
 		return String.format(Locale.ROOT, "%.6f", seconds);
+	}
+
+	/* Frame n, with the running ffmpeg if it comes soon */
+	private int[] read(int n) throws IOException {
+		if (reader != null && n >= reader.next && n - reader.next <= SKIP) {
+			try {
+				while (reader.next < n) {
+					reader.read();
+				}
+				return keep(n);
+			} catch (IOException ended) {
+				/* a new one, see below */
+			}
+		}
+		close();
+		/* One step back, probably more follow: the frames before are read, too */
+		int first = n < last && last - n <= SKIP ? Math.max(1, n - cacheSize / 2 + 1) : n;
+		reader = new Reader(first);
+		IDLE.schedule(this::closeIdle, IDLE_SECONDS, TimeUnit.SECONDS);
+		for (int i = first; i < n; i++) {
+			keep(i);
+		}
+		return keep(n);
+	}
+
+	/* Reads the next frame, its number is n, into the cache */
+	private int[] keep(int n) throws IOException {
+		reader.read();
+		int[] pixels = new int[width * height];
+		/* b, g, r, a = 0xaarrggbb */
+		ByteBuffer.wrap(buffer).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(pixels);
+		cache.put(n, pixels);
+		return pixels;
+	}
+
+	private synchronized void closeIdle() {
+		if (reader == null) {
+			return;
+		}
+		long left = IDLE_SECONDS * 1_000_000_000L - (System.nanoTime() - reader.used);
+		if (left <= 0) {
+			close();
+		} else {
+			IDLE.schedule(this::closeIdle, left, TimeUnit.NANOSECONDS);
+		}
+	}
+
+	private synchronized void close() {
+		if (reader != null) {
+			reader.close();
+			reader = null;
+		}
 	}
 
 	private static int number(InputStream in) throws IOException {
@@ -229,32 +358,21 @@ public class VideoStack extends VirtualStack {
 	}
 
 	@Override
-	public ImageProcessor getProcessor(int n) {
+	public synchronized ImageProcessor getProcessor(int n) {
 		if (n < 1 || n > times.length) {
 			throw new IllegalArgumentException("Frame out of range: " + n);
 		}
-		int[] pixels;
-		synchronized (cache) {
-			pixels = cache.get(n);
-		}
+		int[] pixels = cache.get(n);
 		if (pixels == null) {
 			try {
-				Frame frame = decode(n);
-				if (frame.width() != width || frame.height() != height) {
-					throw new IOException("the size changes to " + frame.width() + " x " + frame.height());
-				}
-				pixels = frame.pixels();
-				synchronized (cache) {
-					cache.put(n, pixels);
-				}
+				pixels = read(n);
 			} catch (IOException e) {
+				close();
 				IJ.log("FFmpeg: frame " + n + " of " + path + ": " + e.getMessage());
-				pixels = new int[width * height];
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
 				pixels = new int[width * height];
 			}
 		}
+		last = n;
 		return new ColorProcessor(width, height, pixels.clone());
 	}
 

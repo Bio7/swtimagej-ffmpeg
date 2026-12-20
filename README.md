@@ -30,7 +30,7 @@ the Terminal counts.
 
 | File | Content | Opened |
 |---|---|---|
-| avi | Motion JPEG. Windows, Linux: the JPEG images of the camera as they are | by ImageJ |
+| avi | Motion JPEG. Windows, Linux: the JPEG images of the camera as they are | decoded by FFmpeg |
 | mp4 | small: HEVC with the hardware encoder (macOS), H.264 (Windows, Linux) | decoded by FFmpeg |
 | raw RGB | uncompressed, 4K at 30 frames/s: about 750 MB/s | by ImageJ |
 | raw 8-bit gray | uncompressed, 4K at 30 frames/s: about 250 MB/s | by ImageJ |
@@ -40,11 +40,13 @@ images, raw files don't improve them. The status line tells if the frame rate wa
 
 ## Plugins > FFmpeg > Open Video...
 
-Opens the videos that FFmpeg can read (mp4, mov, mkv, avi, webm, MPEG, gif, ...) as virtual stack. Only the frame shown is
+Opens the videos that FFmpeg can read (mp4, mov, mkv, avi, webm, MPEG, gif, ...) as virtual stack. Only the frames shown are
 decoded, so long videos need little memory. The frames are found by their own times: videos with a changing frame rate,
 as of phones, have the right frames, too. The label of a slice is its time, the calibration has the (mean) frame rate.
 
-A compressed video is decoded from the key frame before, a frame can take a moment. The frames are RGB images, the sound
+While frames are shown one after the other, one FFmpeg keeps running and delivers them: about 12 ms for a 4K frame
+(H.264, Apple silicon, without the drawing). A jump to another place starts it again, there a compressed video is
+decoded from the key frame before: this can take some tenths of a second. The frames are RGB images, the sound
 isn't read. Macro:
 
 ```

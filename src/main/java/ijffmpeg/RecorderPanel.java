@@ -203,11 +203,11 @@ public class RecorderPanel extends Composite {
 		lblContainer.setText("File:");
 
 		comboContainer = new Combo(grpRecording, SWT.READ_ONLY);
-		comboContainer.setToolTipText("avi: Motion JPEG, opened directly in ImageJ (virtual stack); Windows, Linux: the MJPEG of the camera as it is\n"
+		comboContainer.setToolTipText("avi: Motion JPEG, opened as virtual stack; Windows, Linux: the MJPEG of the camera as it is\n"
 				+ "mp4: much smaller (macOS: HEVC with the hardware encoder; Windows, Linux: H.264), opened as virtual stack decoded by ffmpeg\n"
 				+ "raw: uncompressed images in an AVI (RGB 24-bit or 8-bit gray), no compression loss, opened directly in ImageJ;\n"
 				+ "4K at 30 frames/s: about 750 MB/s (RGB) or 250 MB/s (8-bit gray): a fast SSD is needed (else frames are dropped)");
-		comboContainer.setItems(new String[] { "avi (Motion JPEG, opens in ImageJ)", "mp4 (HEVC / H.264, small)", "raw RGB (uncompressed avi, very large)",
+		comboContainer.setItems(new String[] { "avi (Motion JPEG)", "mp4 (HEVC / H.264, small)", "raw RGB (uncompressed avi, very large)",
 				"raw 8-bit gray (uncompressed avi, large)" });
 		comboContainer.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 3, 1));
 		comboContainer.select(0);

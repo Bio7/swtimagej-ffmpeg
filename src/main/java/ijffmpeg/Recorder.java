@@ -337,14 +337,14 @@ public class Recorder {
 			result += String.format(Locale.ROOT, " - only %.1f frames/s: low light (longer exposure) or a slow disk or processor", rate);
 		}
 		if (s.open() && !display.isDisposed()) {
-			open(exe, file, Double.parseDouble(mode.fps())).show();
+			open(exe, file, s.container().startsWith("raw"), Double.parseDouble(mode.fps())).show();
 		}
 		return result;
 	}
 
-	/* An AVI with ImageJ itself, an MP4 decoded by ffmpeg: both as virtual stack */
-	private static ImagePlus open(String exe, File file, double fps) throws Exception {
-		if (file.getName().endsWith(".avi")) {
+	/* As virtual stack: an uncompressed AVI with ImageJ itself (8-bit stays 8-bit), the others decoded by ffmpeg (Motion JPEG: much faster) */
+	private static ImagePlus open(String exe, File file, boolean raw, double fps) throws Exception {
+		if (raw) {
 			ImagePlus imp = AVI_Reader.openVirtual(file.getPath());
 			if (imp != null) {
 				imp.setTitle(file.getName());
