@@ -24,9 +24,13 @@ import org.eclipse.swt.widgets.TableColumn;
 import org.eclipse.swt.widgets.TableItem;
 import org.eclipse.swt.widgets.Text;
 
-/** The controls of the camera recorder. */
-public class RecorderPanel extends Composite {
+/**
+ * The controls of the camera recorder. They are in a plain Composite, not in a subclass: the themes of Eclipse (e.g. the
+ * dark theme) find the widgets by the names of their classes.
+ */
+public class RecorderPanel {
 
+	private final Composite root;
 	private Combo comboFfmpeg;
 	private Label lblFfmpegFound;
 	private Button btnDetect;
@@ -49,12 +53,12 @@ public class RecorderPanel extends Composite {
 	private final List<Ffmpeg.Camera> cameras = new ArrayList<>();
 	private final List<Ffmpeg.Mode> modes = new ArrayList<>();
 
-	public RecorderPanel(Composite parent, Recorder model, int style) {
-		super(parent, style);
-		setLayout(new GridLayout(1, false));
+	public RecorderPanel(Composite parent, Recorder model) {
+		root = new Composite(parent, SWT.NONE);
+		root.setLayout(new GridLayout(1, false));
 
 		/* ---------------- ffmpeg ---------------- */
-		Group grpFfmpeg = new Group(this, SWT.NONE);
+		Group grpFfmpeg = new Group(root, SWT.NONE);
 		grpFfmpeg.setText("ffmpeg");
 		grpFfmpeg.setLayout(new GridLayout(4, false));
 		grpFfmpeg.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 1, 1));
@@ -76,7 +80,7 @@ public class RecorderPanel extends Composite {
 		btnBrowseFfmpeg.addSelectionListener(new SelectionAdapter() {
 			@Override
 			public void widgetSelected(SelectionEvent e) {
-				FileDialog fd = new FileDialog(getShell(), SWT.OPEN);
+				FileDialog fd = new FileDialog(root.getShell(), SWT.OPEN);
 				fd.setText("Select ffmpeg");
 				String f = fd.open();
 				if (f != null) {
@@ -101,7 +105,7 @@ public class RecorderPanel extends Composite {
 		lblFfmpegFound.setText("Detect: finds ffmpeg, the cameras and their modes (macOS: brew install ffmpeg, Windows: winget install ffmpeg).");
 
 		/* ---------------- The camera and its modes ---------------- */
-		Group grpCamera = new Group(this, SWT.NONE);
+		Group grpCamera = new Group(root, SWT.NONE);
 		grpCamera.setText("Camera");
 		grpCamera.setLayout(new GridLayout(8, false));
 		grpCamera.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 1, 1));
@@ -186,7 +190,7 @@ public class RecorderPanel extends Composite {
 		comboPrefer.select(0);
 
 		/* ---------------- The recording ---------------- */
-		Group grpRecording = new Group(this, SWT.NONE);
+		Group grpRecording = new Group(root, SWT.NONE);
 		grpRecording.setText("Recording");
 		grpRecording.setLayout(new GridLayout(6, false));
 		grpRecording.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 1, 1));
@@ -216,7 +220,7 @@ public class RecorderPanel extends Composite {
 			public void widgetSelected(SelectionEvent e) {
 				String warning = rawWarning();
 				if (warning != null) {
-					MessageBox box = new MessageBox(getShell(), SWT.ICON_WARNING | SWT.OK);
+					MessageBox box = new MessageBox(root.getShell(), SWT.ICON_WARNING | SWT.OK);
 					box.setText("Uncompressed recording");
 					box.setMessage(warning);
 					box.open();
@@ -254,7 +258,7 @@ public class RecorderPanel extends Composite {
 		btnFolder.addSelectionListener(new SelectionAdapter() {
 			@Override
 			public void widgetSelected(SelectionEvent e) {
-				DirectoryDialog dd = new DirectoryDialog(getShell());
+				DirectoryDialog dd = new DirectoryDialog(root.getShell());
 				dd.setFilterPath(textFolder.getText());
 				String d = dd.open();
 				if (d != null) {
@@ -270,7 +274,7 @@ public class RecorderPanel extends Composite {
 		btnOpen.setText("Open the recording in ImageJ (virtual stack)");
 
 		/* ---------------- Start, stop, status ---------------- */
-		Composite compositeButtons = new Composite(this, SWT.NONE);
+		Composite compositeButtons = new Composite(root, SWT.NONE);
 		compositeButtons.setLayout(new GridLayout(3, false));
 
 		btnStart = new Button(compositeButtons, SWT.NONE);
@@ -305,7 +309,7 @@ public class RecorderPanel extends Composite {
 		btnOpenVideo.addSelectionListener(new SelectionAdapter() {
 			@Override
 			public void widgetSelected(SelectionEvent e) {
-				FileDialog fd = new FileDialog(getShell(), SWT.OPEN);
+				FileDialog fd = new FileDialog(root.getShell(), SWT.OPEN);
 				fd.setText("Open a video");
 				fd.setFilterPath(textFolder.getText());
 				fd.setFilterExtensions(new String[] { "*.mp4;*.mov;*.m4v;*.mkv;*.avi;*.webm", "*.*" });
@@ -319,9 +323,13 @@ public class RecorderPanel extends Composite {
 
 		equalWidth(btnBrowseFfmpeg, btnDetect, btnFolder, btnStart, btnStop, btnOpenVideo);
 
-		lblStatus = new Label(this, SWT.WRAP);
+		lblStatus = new Label(root, SWT.WRAP);
 		lblStatus.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 1, 1));
 		lblStatus.setText("Detect, select a camera and a mode, start the recording (macOS: allow the application to use the camera).");
+	}
+
+	public boolean isDisposed() {
+		return root.isDisposed();
 	}
 
 	/* All buttons as wide as the widest one */
@@ -373,7 +381,7 @@ public class RecorderPanel extends Composite {
 			b.append("\nSkipped (no camera input): ").append(s);
 		}
 		lblFfmpegFound.setText(b.toString());
-		layout(true, true);
+		root.layout(true, true);
 	}
 
 	public void setCameras(List<Ffmpeg.Camera> list) {
@@ -407,7 +415,7 @@ public class RecorderPanel extends Composite {
 
 	/** While the cameras are read: no second action. */
 	public void setBusy(boolean busy) {
-		if (!isDisposed()) {
+		if (!root.isDisposed()) {
 			btnDetect.setEnabled(!busy);
 			btnStart.setEnabled(!busy);
 			comboCamera.setEnabled(!busy);
@@ -415,7 +423,7 @@ public class RecorderPanel extends Composite {
 	}
 
 	public void setRecording(boolean recording) {
-		if (isDisposed()) {
+		if (root.isDisposed()) {
 			return;
 		}
 		btnStart.setEnabled(!recording);
@@ -428,9 +436,9 @@ public class RecorderPanel extends Composite {
 	}
 
 	public void setStatus(String text) {
-		if (!isDisposed()) {
+		if (!root.isDisposed()) {
 			lblStatus.setText(text);
-			layout(true, true);
+			root.layout(true, true);
 		}
 	}
 }

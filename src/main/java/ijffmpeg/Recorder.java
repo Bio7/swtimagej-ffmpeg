@@ -71,7 +71,7 @@ public class Recorder {
 				shell.setImage(IJ.getInstance().getShell().getImage());
 			}
 			shell.setLayout(new FillLayout());
-			recorder.panel = new RecorderPanel(shell, recorder, SWT.NONE);
+			recorder.panel = new RecorderPanel(shell, recorder);
 			Thread quit = new Thread(recorder::stop, "End the recording");
 			Runtime.getRuntime().addShutdownHook(quit);
 			/* Closing the window ends a recording: the camera is released */
