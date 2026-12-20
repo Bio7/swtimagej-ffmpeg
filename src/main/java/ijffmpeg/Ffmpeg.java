@@ -39,7 +39,8 @@ public class Ffmpeg {
 
 	public static final String SYSTEM = system();
 	public static final String PERMISSION = "macOS: the application needs the permission for the camera. The first time macOS asks for it: allow it and "
-			+ "try again. If it was denied: System Settings > Privacy & Security > Camera (then start the application again)";
+			+ "try again. If it was denied: System Settings > Privacy & Security > Camera (then start the application again). "
+			+ "If macOS never asks and the application isn't listed there, the application isn't prepared for the camera (see the README of the plugin)";
 
 	private static String system() {
 		String os = System.getProperty("os.name").toLowerCase(Locale.ROOT);

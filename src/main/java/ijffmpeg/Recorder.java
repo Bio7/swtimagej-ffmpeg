@@ -43,10 +43,14 @@ public class Recorder {
 	/* Display data is shared by all class loaders: after "Refresh Menus" this class is loaded again */
 	private static final String SHELL_KEY = "ijffmpeg.recorder.shell";
 
+	/* Without an image in this time the camera is given up (macOS may ask for the permission in the meantime) */
+	private static final int WAIT_SECONDS = 30;
+
 	private final Display display;
 	private RecorderPanel panel;
 	private volatile String ffmpeg, ffmpegOf;
-	private volatile boolean recording, stopped;
+	/* running: the camera delivered images; silent: it was ended because it didn't */
+	private volatile boolean recording, stopped, running, silent;
 	private volatile Process process;
 	private volatile List<Ffmpeg.Mode> lastModes = List.of();
 	private volatile String lastModesCamera;
@@ -216,7 +220,7 @@ public class Recorder {
 			return;
 		}
 		recording = true;
-		stopped = false;
+		stopped = running = silent = false;
 		panel.setRecording(true);
 		background("FFmpeg recording", () -> {
 			try {
@@ -228,19 +232,58 @@ public class Recorder {
 		}, () -> panel.setRecording(false));
 	}
 
-	/** Ends the recording: ffmpeg gets "q" and closes the file correctly. */
+	/**
+	 * Ends the recording: ffmpeg gets "q" and closes the file correctly. While it waits for the first image of the camera
+	 * it doesn't read the "q" (and ignores the normal signal to end): then nothing is lost and it is killed.
+	 */
 	public void stop() {
 		stopped = true;
 		Process p = process;
-		if (p != null && p.isAlive()) {
-			try {
-				OutputStream in = p.getOutputStream();
-				in.write('q');
-				in.flush();
-			} catch (IOException e) {
-				p.destroy();
-			}
+		if (p == null || !p.isAlive()) {
+			return;
 		}
+		if (!running) {
+			p.destroyForcibly();
+			return;
+		}
+		try {
+			OutputStream in = p.getOutputStream();
+			in.write('q');
+			in.flush();
+		} catch (IOException e) {
+			p.destroy();
+		}
+		/* If the camera hangs during the recording */
+		p.onExit().orTimeout(15, TimeUnit.SECONDS).exceptionally(e -> p.destroyForcibly());
+	}
+
+	/* Tells that the camera delivers no images, and ends ffmpeg after a while */
+	private void watch(Process p) {
+		Thread t = new Thread(() -> {
+			try {
+				for (int s = 1; s <= WAIT_SECONDS; s++) {
+					if (p.waitFor(1, TimeUnit.SECONDS) || running) {
+						return;
+					}
+					if (s >= 4) {
+						String text = "Waiting for the first image of the camera (" + s + " of " + WAIT_SECONDS + " s) ...";
+						ui(() -> {
+							if (process == p && !running) {
+								panel.setStatus(text);
+							}
+						});
+					}
+				}
+				if (!running) {
+					silent = true;
+					p.destroyForcibly();
+				}
+			} catch (InterruptedException e) {
+				/* not interrupted by anyone */
+			}
+		}, "FFmpeg first image");
+		t.setDaemon(true);
+		t.start();
 	}
 
 	private String record(String choice, Settings s) throws Exception {
@@ -269,6 +312,7 @@ public class Recorder {
 		if (stopped) {
 			stop();
 		}
+		watch(p);
 		Deque<String> messages = new ArrayDeque<>();
 		Thread reader = new Thread(() -> {
 			try (BufferedReader r = new BufferedReader(new InputStreamReader(p.getErrorStream(), StandardCharsets.UTF_8))) {
@@ -298,7 +342,10 @@ public class Recorder {
 				String value = line.substring(eq + 1).trim();
 				try {
 					switch (line.substring(0, eq).trim()) {
-					case "frame" -> frames = Integer.parseInt(value);
+					case "frame" -> {
+						frames = Integer.parseInt(value);
+						running |= frames > 0;
+					}
 					case "fps" -> rate = Double.parseDouble(value);
 					case "drop_frames" -> dropped = Integer.parseInt(value);
 					case "out_time_us" -> seconds = Long.parseLong(value) / 1e6;
@@ -308,7 +355,7 @@ public class Recorder {
 				} catch (NumberFormatException e) {
 					/* "N/A" at the start */
 				}
-				if (System.currentTimeMillis() - shown > 200) {
+				if (frames > 0 && System.currentTimeMillis() - shown > 200) {
 					shown = System.currentTimeMillis();
 					String text = String.format(Locale.ROOT, "Recording %s: %d frames, %.1f of %d s", mode.text(), frames, seconds, s.seconds())
 							+ (rate > 0 ? String.format(Locale.ROOT, ", %.1f frames/s", rate) : "");
@@ -323,6 +370,14 @@ public class Recorder {
 		String log;
 		synchronized (messages) {
 			log = String.join("\n", messages);
+		}
+		if (frames == 0 && (stopped || silent)) {
+			file.delete();
+			if (silent) {
+				throw new IOException("The camera delivers no images. "
+						+ (Ffmpeg.SYSTEM.equals("Darwin") ? Ffmpeg.PERMISSION : "Is it used by another application?"));
+			}
+			return "Stopped before the first image of the camera";
 		}
 		if (p.exitValue() != 0 && !stopped || file.length() == 0 || frames == 0) {
 			Ffmpeg.checkPermission(log);

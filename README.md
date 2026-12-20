@@ -17,9 +17,14 @@ and the disk allow it. The plugin is pure Java and needs no further jars.
    `plugins` folder of SWTImageJ and restart it.
 
 **macOS and the camera:** the application that starts FFmpeg needs the permission for the camera (System Settings >
-Privacy & Security > Camera). macOS only asks for it if the application declares the use of the camera
-(`NSCameraUsageDescription` in its `Info.plist`). If it doesn't, start SWTImageJ from the Terminal: then the permission of
-the Terminal counts.
+Privacy & Security > Camera). macOS only asks for it if the application is prepared for the camera:
+
+* `NSCameraUsageDescription` in its `Info.plist`, and
+* the entitlement `com.apple.security.device.camera` in its signature, if it is signed with the hardened runtime.
+
+If one is missing, macOS refuses the camera without a message: the symbol of the camera can appear in the menu bar, but no
+image arrives. The recorder ends FFmpeg after 30 s then, **Stop** ends it at once. Without such an application start
+SWTImageJ from the Terminal: then the permission of the Terminal counts.
 
 ## Plugins > FFmpeg > Camera Recorder...
 
