@@ -13,7 +13,8 @@ and the disk allow it. The plugin is pure Java and needs no further jars.
    * macOS: `brew install ffmpeg`
    * Windows: `winget install ffmpeg`
    * Linux: with the package manager, e.g. `sudo apt install ffmpeg`
-2. Copy `FFmpeg_Recorder.jar` into the `plugins` folder of SWTImageJ and restart it.
+2. Copy `FFmpeg_Recorder.jar` of the [latest release](https://github.com/Bio7/swtimagej-ffmpeg/releases/latest) into the
+   `plugins` folder of SWTImageJ and restart it.
 
 **macOS and the camera:** the application that starts FFmpeg needs the permission for the camera (System Settings >
 Privacy & Security > Camera). macOS only asks for it if the application declares the use of the camera
