@@ -317,9 +317,24 @@ public class RecorderPanel extends Composite {
 		});
 		btnOpenVideo.setText("Open video...");
 
+		equalWidth(btnBrowseFfmpeg, btnDetect, btnFolder, btnStart, btnStop, btnOpenVideo);
+
 		lblStatus = new Label(this, SWT.WRAP);
 		lblStatus.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false, 1, 1));
 		lblStatus.setText("Detect, select a camera and a mode, start the recording (macOS: allow the application to use the camera).");
+	}
+
+	/* All buttons as wide as the widest one */
+	private static void equalWidth(Button... buttons) {
+		int width = 0;
+		for (Button b : buttons) {
+			width = Math.max(width, b.computeSize(SWT.DEFAULT, SWT.DEFAULT).x);
+		}
+		for (Button b : buttons) {
+			GridData gd = new GridData(SWT.FILL, SWT.CENTER, false, false);
+			gd.widthHint = width;
+			b.setLayoutData(gd);
+		}
 	}
 
 	/**
